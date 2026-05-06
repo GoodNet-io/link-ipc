@@ -5,7 +5,7 @@
 
 #include <gtest/gtest.h>
 
-#include <plugins/links/ipc/ipc.hpp>
+#include <ipc.hpp>
 
 #include <sdk/host_api.h>
 #include <sdk/trust.h>
