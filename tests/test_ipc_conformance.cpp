@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 /// @file   plugins/links/ipc/tests/test_ipc_conformance.cpp
 /// @brief  Instantiates the SDK link teardown conformance suite
-///         against `gn::link::ipc::IpcLink`. The TSan teardown
-///         race tracked under `project_goodnet_ipc_teardown_tsan
-///         _2026-05-05` now fails this plugin's own
-///         `nix run .#test -- tsan` rather than a kernel-side
+///         against `gn::link::ipc::IpcLink`. Teardown-race
+///         regressions surface in this plugin's own
+///         `nix run .#test -- tsan` run, not a kernel-side
 ///         cross-plugin runner.
 
 #include <sdk/test/conformance/link_teardown.hpp>
