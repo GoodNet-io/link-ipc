@@ -25,6 +25,7 @@
 #include <string_view>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 #include <asio/executor_work_guard.hpp>
 #include <asio/io_context.hpp>
@@ -105,7 +106,11 @@ private:
 
     asio::io_context                                          ioc_;
     asio::executor_work_guard<asio::io_context::executor_type> work_;
-    std::thread                                                      worker_;
+    /// Multiple workers run the same `io_context`. Per-Session
+    /// strands serialise each connection's I/O; the extra threads
+    /// buy parallelism across connections. See
+    /// `docs/impl/cpp/transports.ru.md` for the canonical pattern.
+    std::vector<std::thread>                                  workers_;
 
     std::optional<asio::local::stream_protocol::acceptor>     acceptor_;
     std::string                                                      socket_path_;
