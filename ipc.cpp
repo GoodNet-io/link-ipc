@@ -19,11 +19,13 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <deque>
 #include <exception>
 #include <filesystem>
+#include <thread>
 #include <utility>
 
 namespace gn::link::ipc {
@@ -240,7 +242,15 @@ private:
 IpcLink::IpcLink()
     : ioc_(),
       work_(asio::make_work_guard(ioc_)) {
-    worker_ = std::thread([this] { ioc_.run(); });
+    /// `hardware_concurrency()/2` matches the kernel's other link
+    /// plugins; per-Session strands serialise each conn's I/O so
+    /// the extra threads only add parallelism across connections.
+    const unsigned hc = std::thread::hardware_concurrency();
+    const unsigned n  = std::max(1u, hc / 2);
+    workers_.reserve(n);
+    for (unsigned i = 0; i < n; ++i) {
+        workers_.emplace_back([this] { ioc_.run(); });
+    }
 }
 
 IpcLink::~IpcLink() {
@@ -683,7 +693,10 @@ void IpcLink::shutdown() {
 
     work_.reset();
     ioc_.stop();
-    if (worker_.joinable()) worker_.join();
+    for (auto& w : workers_) {
+        if (w.joinable()) w.join();
+    }
+    workers_.clear();
 }
 
 }  // namespace gn::link::ipc
