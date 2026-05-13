@@ -7,6 +7,8 @@
 
 #include <ipc.hpp>
 
+#include <sdk/cpp/test/poll.hpp>
+#include <sdk/cpp/test/stub_host.hpp>
 #include <sdk/host_api.h>
 #include <sdk/trust.h>
 #include <sdk/types.h>
@@ -32,88 +34,21 @@ namespace {
 using namespace std::chrono_literals;
 using gn::link::ipc::IpcLink;
 
-struct StubHost {
-    std::atomic<int>                         connects{0};
-    std::atomic<int>                         disconnects{0};
-    std::atomic<int>                         inbound_calls{0};
-    std::mutex                               mu;
-    std::vector<gn_conn_id_t>                conns;
-    std::vector<gn_handshake_role_t>         roles;
-    std::vector<gn_trust_class_t>            trusts;
-    std::vector<std::vector<std::uint8_t>>   inbound;
-    std::vector<gn_conn_id_t>                inbound_owners;
-    std::atomic<gn_conn_id_t>                next_id{1};
-
-    /// Pinned caller thread for `link.md` §9 regression: shutdown
-    /// must fire `notify_disconnect` on the caller's thread, not
-    /// through an async strand-bound continuation (which would
-    /// drop on `ioc_.stop()`). The pre-fix race in IPC sometimes
-    /// wins on the worker thread before the io_context tears
-    /// down, so a count-only check is flaky; the thread-id check
-    /// is deterministic.
-    std::thread::id                          main_tid{};
-    std::atomic<int>                         on_main_disconnects{0};
-
-    static gn_result_t on_connect(void* host_ctx,
-                                   const std::uint8_t /*remote_pk*/[GN_PUBLIC_KEY_BYTES],
-                                   const char* /*uri*/,
-                                   gn_trust_class_t trust,
-                                   gn_handshake_role_t role,
-                                   gn_conn_id_t* out_conn) {
-        auto* h = static_cast<StubHost*>(host_ctx);
-        const auto id = h->next_id.fetch_add(1);
-        {
-            std::lock_guard lk(h->mu);
-            h->conns.push_back(id);
-            h->roles.push_back(role);
-            h->trusts.push_back(trust);
-        }
-        *out_conn = id;
-        h->connects.fetch_add(1);
-        return GN_OK;
-    }
-
-    static gn_result_t on_inbound(void* host_ctx, gn_conn_id_t conn,
-                                   const std::uint8_t* bytes, std::size_t size) {
-        auto* h = static_cast<StubHost*>(host_ctx);
-        std::lock_guard lk(h->mu);
-        h->inbound.emplace_back(bytes, bytes + size);
-        h->inbound_owners.push_back(conn);
-        h->inbound_calls.fetch_add(1);
-        return GN_OK;
-    }
-
-    static gn_result_t on_disconnect(void* host_ctx, gn_conn_id_t /*conn*/,
-                                      gn_result_t /*reason*/) {
-        auto* h = static_cast<StubHost*>(host_ctx);
-        h->disconnects.fetch_add(1);
-        if (h->main_tid != std::thread::id{} &&
-            std::this_thread::get_id() == h->main_tid) {
-            h->on_main_disconnects.fetch_add(1);
-        }
-        return GN_OK;
-    }
-};
-
-host_api_t make_stub_api(StubHost& h) {
-    host_api_t api{};
-    api.api_size              = sizeof(host_api_t);
-    api.host_ctx              = &h;
-    api.notify_connect        = &StubHost::on_connect;
-    api.notify_inbound_bytes  = &StubHost::on_inbound;
-    api.notify_disconnect     = &StubHost::on_disconnect;
-    return api;
+/// Migrated 2026-05-12 from the local 70-LOC StubHost copy to the
+/// shared `gn::sdk::test::LinkStub`. The `main_tid` /
+/// `on_main_disconnects` thread-pin tracking now lives in the SDK
+/// helper — IPC's `link.md` §9 regression assertions work unchanged.
+using StubHost = ::gn::sdk::test::LinkStub;
+inline host_api_t make_stub_api(StubHost& h) noexcept {
+    return ::gn::sdk::test::make_link_host_api(h);
 }
 
-void wait_for(const std::function<bool()>& pred,
-              std::chrono::milliseconds timeout,
-              const char* what) {
-    const auto deadline = std::chrono::steady_clock::now() + timeout;
-    while (std::chrono::steady_clock::now() < deadline) {
-        if (pred()) return;
-        std::this_thread::sleep_for(5ms);
+inline void wait_for(const std::function<bool()>& pred,
+                      std::chrono::milliseconds timeout,
+                      const char* what) {
+    if (!::gn::sdk::test::wait_for(pred, timeout)) {
+        FAIL() << "timeout waiting for: " << what;
     }
-    FAIL() << "timeout waiting for: " << what;
 }
 
 /// Per-test socket path. PID + test fixture pointer keeps it unique

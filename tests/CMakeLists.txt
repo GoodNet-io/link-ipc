@@ -3,7 +3,8 @@ include(GoogleTest)
 
 add_executable(test_ipc
     test_ipc.cpp
-    test_ipc_conformance.cpp)
+    test_ipc_conformance.cpp
+    test_ipc_platform.cpp)
 target_link_libraries(test_ipc PRIVATE
     GoodNet::sdk
     goodnet_ipc_objects

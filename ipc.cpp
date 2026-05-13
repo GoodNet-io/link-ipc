@@ -19,6 +19,12 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || \
+    defined(__DragonFly__) || defined(__OpenBSD__)
+#  include <sys/ucred.h>
+#  include <sys/un.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -33,6 +39,49 @@ namespace {
 
 constexpr std::size_t kReadBufferSize = std::size_t{16} * 1024;
 namespace local_proto = asio::local;
+
+/// Per-platform peer credential read. `available=true` means the
+/// kernel reported a peer uid through whichever syscall this OS
+/// exposes (`SO_PEERCRED` on Linux, `LOCAL_PEERCRED` on
+/// macOS/FreeBSD/NetBSD/DragonFly). On platforms without an
+/// equivalent syscall the parent-directory `chmod 0700` gate
+/// remains the only defence; the caller logs at debug and accepts
+/// the connection. The pid is `-1` everywhere except Linux where
+/// `struct ucred` carries the originating pid.
+struct PeerCredResult {
+    bool   available = false;
+    bool   match     = false;
+    ::uid_t peer_uid = 0;
+    long   peer_pid  = -1;
+};
+
+[[nodiscard]] PeerCredResult query_peer_cred(int fd) noexcept {
+    PeerCredResult r{};
+#if defined(__linux__)
+    struct ::ucred uc{};
+    ::socklen_t len = sizeof(uc);
+    if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &uc, &len) == 0 &&
+        len == sizeof(uc)) {
+        r.available = true;
+        r.peer_uid  = uc.uid;
+        r.peer_pid  = static_cast<long>(uc.pid);
+        r.match     = uc.uid == ::geteuid();
+    }
+#elif defined(__APPLE__) || defined(__FreeBSD__) || \
+      defined(__NetBSD__) || defined(__DragonFly__)
+    struct ::xucred xc{};
+    ::socklen_t len = sizeof(xc);
+    if (::getsockopt(fd, SOL_LOCAL, LOCAL_PEERCRED, &xc, &len) == 0 &&
+        xc.cr_version == XUCRED_VERSION) {
+        r.available = true;
+        r.peer_uid  = xc.cr_uid;
+        r.match     = xc.cr_uid == ::geteuid();
+    }
+#else
+    (void)fd;
+#endif
+    return r;
+}
 
 }  // namespace
 
@@ -421,44 +470,38 @@ void IpcLink::on_accept(std::shared_ptr<Session> session,
                               const std::error_code& ec) {
     if (ec || shutdown_.load(std::memory_order_acquire)) return;
 
-    /// SO_PEERCRED gate: refuse cross-UID connects on the IPC
-    /// socket. The default policy is "same UID as the listener
-    /// process" — the unix-socket parent dir lock to 0700 already
-    /// blocks cross-UID dial, but PEERCRED defends against a
-    /// privileged peer that bypassed the dir gate (e.g. a
-    /// `setuid` helper running as root that connected to a
-    /// non-root listener's socket). Future strict mode can
-    /// switch to operator-supplied allowlist.
+    /// Peer-credential gate — see `query_peer_cred` for the
+    /// per-platform read. The default policy is "same UID as the
+    /// listener process". The parent-directory `chmod 0700` already
+    /// blocks cross-UID dial; peercred defends against a privileged
+    /// peer that bypassed the dir gate (e.g. a `setuid` helper
+    /// running as root that connected to a non-root listener's
+    /// socket). Linux exposes the originating pid; macOS/BSD only
+    /// the uid. Platforms without either syscall accept after a
+    /// debug log — operators get visibility, the dir-perm gate
+    /// remains the defence in depth. Future strict mode can switch
+    /// to an operator-supplied allowlist.
     {
-        struct ::ucred cred{};
-        ::socklen_t len = sizeof(cred);
         const int fd = session->socket().native_handle();
-        if (::getsockopt(fd, SOL_SOCKET, SO_PEERCRED,
-                          &cred, &len) == 0 &&
-            len == sizeof(cred)) {
-            const ::uid_t expected_uid = ::geteuid();
-            if (cred.uid != expected_uid) {
-                if (api_) {
-                    gn_log_warn(api_,
-                        "ipc: rejected accept from uid=%u (expected=%u, "
-                        "pid=%ld) — peer-credential gate",
-                        static_cast<unsigned>(cred.uid),
-                        static_cast<unsigned>(expected_uid),
-                        static_cast<long>(cred.pid));
-                }
-                session->do_close();
-                start_accept();
-                return;
-            }
-        } else {
-            /// Kernel without SO_PEERCRED on this socket type —
-            /// non-Linux build. The dir-perm gate above is the
-            /// only defence; log debug for visibility but accept.
+        const auto pc = query_peer_cred(fd);
+        if (pc.available && !pc.match) {
             if (api_) {
-                gn_log_debug(api_,
-                    "ipc: SO_PEERCRED unavailable: %s",
-                    std::strerror(errno));
+                gn_log_warn(api_,
+                    "ipc: rejected accept from uid=%u (expected=%u, "
+                    "pid=%ld) — peer-credential gate",
+                    static_cast<unsigned>(pc.peer_uid),
+                    static_cast<unsigned>(::geteuid()),
+                    pc.peer_pid);
             }
+            session->do_close();
+            start_accept();
+            return;
+        }
+        if (!pc.available && api_) {
+            gn_log_debug(api_,
+                "ipc: peer-cred query unavailable on this platform "
+                "(errno=%d) — relying on parent-dir 0700 gate",
+                errno);
         }
     }
 

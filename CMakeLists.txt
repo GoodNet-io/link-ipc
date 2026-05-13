@@ -14,6 +14,21 @@ if(NOT TARGET GoodNet::sdk)
     endif()
 endif()
 
+# AF_UNIX path is portable across Linux, macOS, FreeBSD, NetBSD and
+# DragonFly — `query_peer_cred` in ipc.cpp routes SO_PEERCRED on
+# Linux and LOCAL_PEERCRED elsewhere. Windows 10 1803+ has AF_UNIX
+# but Asio's `local::stream_protocol` is conditionally compiled
+# behind ASIO_HAS_LOCAL_SOCKETS, and the chmod/unlink rituals don't
+# translate. A real Windows port (named pipes + Win32 cred-helper)
+# lives in `docs/architecture/cross-platform.ru.md` as a deferred
+# track. Until then the plugin skips on Windows so the rest of the
+# tree still builds.
+if(WIN32)
+    message(STATUS
+        "goodnet_link_ipc: skipped on Windows — named-pipe port pending")
+    return()
+endif()
+
 # IPC transport plugin — MIT (common transports per LICENSE convention).
 # OBJECT lib for in-tree tests + SHARED plugin entry.
 
