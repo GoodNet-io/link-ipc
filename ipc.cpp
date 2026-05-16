@@ -4,6 +4,11 @@
 
 #include "ipc.hpp"
 
+#include <chrono>
+#include <optional>
+
+#include <asio/steady_timer.hpp>
+
 #include <sdk/convenience.h>
 #include <sdk/cpp/uri.hpp>
 
@@ -132,14 +137,21 @@ public:
                             } else if (rc == GN_ERR_LIMIT_REACHED) {
                                 /// Receiver-side backpressure — match
                                 /// the TCP sibling
-                                /// (`plugins/links/tcp/tcp.cpp:96-118`)
-                                /// and treat the rejection as transient
-                                /// rather than counting toward the
-                                /// 16-failure disconnect. Full parked-
-                                /// bytes + strand retry lands as the
-                                /// follow-up that completes B-LINKS-06.
+                                /// (`plugins/links/tcp/tcp.cpp:96-181`).
+                                /// Bytes are rejected (not buffered) at
+                                /// the kernel session, so re-arming the
+                                /// read immediately would lose the next
+                                /// chunk and break AEAD nonce
+                                /// sequencing. Park the rejected chunk
+                                /// and schedule a strand-bound retry;
+                                /// the read loop pauses until drained.
                                 self->host_api_failures_.store(
                                     0, std::memory_order_relaxed);
+                                self->stalled_inbound_.assign(
+                                    self->read_buf_.data(),
+                                    self->read_buf_.data() + n);
+                                self->retry_stalled_inbound();
+                                return;  /// don't re-arm read
                             } else {
                                 const auto fails =
                                     self->host_api_failures_.fetch_add(
@@ -158,6 +170,42 @@ public:
                     }
                     self->start_read();
                 }));
+    }
+
+    /// Schedule a strand-bound retry for the parked
+    /// `stalled_inbound_` bytes. Called from the read loop on
+    /// `LIMIT_REACHED` and from itself when the retry still hits
+    /// the recv-buffer cap. On `GN_OK` (or any non-`LIMIT_REACHED`
+    /// failure) the read loop re-arms; consecutive failure
+    /// accounting falls back to the live read-loop chunk.
+    void retry_stalled_inbound() {
+        if (!retry_timer_) {
+            retry_timer_.emplace(strand_);
+        }
+        retry_timer_->expires_after(std::chrono::microseconds(100));
+        retry_timer_->async_wait(asio::bind_executor(strand_,
+            [self = shared_from_this()](const std::error_code& ec) {
+                if (ec) return;
+                auto t = self->transport_.lock();
+                if (!t || !t->api_ || !t->api_->notify_inbound_bytes) return;
+                if (self->stalled_inbound_.empty()) {
+                    self->start_read();
+                    return;
+                }
+                const gn_result_t rc =
+                    t->api_->notify_inbound_bytes(
+                        t->api_->host_ctx, self->conn_id,
+                        self->stalled_inbound_.data(),
+                        self->stalled_inbound_.size());
+                if (rc == GN_ERR_LIMIT_REACHED) {
+                    self->retry_stalled_inbound();
+                    return;
+                }
+                self->stalled_inbound_.clear();
+                self->host_api_failures_.store(
+                    0, std::memory_order_relaxed);
+                self->start_read();
+            }));
     }
 
     void do_send(std::span<const std::uint8_t> data) {
@@ -295,6 +343,13 @@ private:
     /// many frames — disconnect to avoid burning CPU on a peer
     /// that will never produce a valid frame.
     std::atomic<std::uint32_t>                                host_api_failures_{0};
+    /// Bytes parked when `notify_inbound_bytes` returned
+    /// `LIMIT_REACHED`. The read loop pauses until the retry
+    /// timer drains them so the next chunk does not race ahead
+    /// and break the AEAD nonce sequence the kernel session
+    /// holds across calls.
+    std::vector<std::uint8_t>                                 stalled_inbound_;
+    std::optional<asio::steady_timer>                         retry_timer_;
 };
 
 // ── IpcLink ──────────────────────────────────────────────────────────────
