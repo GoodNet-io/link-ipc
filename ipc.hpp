@@ -50,7 +50,7 @@ public:
     /// Bind a listening socket at the URI's path (`ipc:///path/to/sock`).
     /// Refuses to overwrite a non-socket path; chmods the parent
     /// directory to 0700 first so the socket inode is never reachable
-    /// by other users (TR-C6).
+    /// by other users (closes the bind-vs-permissions TOCTOU window).
     [[nodiscard]] gn_result_t listen(std::string_view uri);
 
     /// Connect to an existing listening socket at the URI's path.
