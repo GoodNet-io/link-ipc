@@ -178,12 +178,12 @@ TEST(IpcLink, LoopbackHandshakeAndPayloadRoundTrip) {
 
 TEST(IpcLink, ShutdownFiresSynchronousNotifyDisconnect) {
     /// `link.en.md` §9 — shutdown releases every kernel-observable
-    /// session before the io_context tear-down. Pre-fix, IPC closed
-    /// the per-session sockets and let `ioc_.stop()` drop the read-
-    /// completion path that fires `notify_disconnect`; the kernel-
-    /// side `ConnectionRegistry` then kept live records past
-    /// shutdown and held the security plugin's lifetime anchor.
-    /// Carry-over of the TCP fix in commit bda18c6.
+    /// session before the io_context tear-down. Closing the
+    /// per-session sockets and relying on `ioc_.stop()` to drop the
+    /// read-completion path would leave `notify_disconnect`
+    /// unsent for some sessions; `ConnectionRegistry` would then
+    /// keep records live past shutdown and hold the security
+    /// plugin's lifetime anchor.
     const auto path = make_socket_path();
     const auto uri  = "ipc://" + path;
 
@@ -205,13 +205,13 @@ TEST(IpcLink, ShutdownFiresSynchronousNotifyDisconnect) {
 
     t->shutdown();
 
-    /// Pre-fix, `notify_disconnect` for live sessions fires from
-    /// the worker thread when the `async_read_some` completion
-    /// observes EOF (or, more often, gets dropped by `ioc_.stop()`
-    /// — no notify at all). Post-fix, every session's
-    /// `notify_disconnect` runs on the caller thread inside
-    /// `shutdown()` itself. The thread-id pin is deterministic
-    /// where a raw count is racy with worker-thread scheduling.
+    /// Every session's `notify_disconnect` runs on the caller
+    /// thread inside `shutdown()` itself. Letting the worker
+    /// thread fire it from the `async_read_some` EOF completion
+    /// would race `ioc_.stop()` and frequently drop the notify
+    /// altogether; the thread-id pin asserts the deterministic
+    /// caller-thread fan-out instead of a raw count that would
+    /// be racy with worker-thread scheduling.
     EXPECT_EQ(h.on_main_disconnects.load(), 2)
         << "IpcLink::shutdown() must fire notify_disconnect "
            "synchronously on the caller thread for every live "
