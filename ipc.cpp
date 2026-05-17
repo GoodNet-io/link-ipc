@@ -466,7 +466,7 @@ gn_result_t IpcLink::listen(std::string_view uri_sv) {
 
     /// Lock the parent directory to owner-only access *before* bind so
     /// the socket inode is never reachable by other users — eliminates
-    /// the bind-then-chmod TOCTOU window per audit TR-C6.
+    /// the bind-then-chmod TOCTOU window.
     {
         namespace fs = std::filesystem;
         const fs::path parent = fs::path(path).parent_path();

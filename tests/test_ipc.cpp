@@ -34,10 +34,10 @@ namespace {
 using namespace std::chrono_literals;
 using gn::link::ipc::IpcLink;
 
-/// Migrated 2026-05-12 from the local 70-LOC StubHost copy to the
-/// shared `gn::sdk::test::LinkStub`. The `main_tid` /
-/// `on_main_disconnects` thread-pin tracking now lives in the SDK
-/// helper — IPC's `link.en.md` §9 regression assertions work unchanged.
+/// Alias to the shared `gn::sdk::test::LinkStub`. The `main_tid` /
+/// `on_main_disconnects` thread-pin tracking lives in the SDK
+/// helper so IPC's `link.en.md` §9 regression assertions reuse
+/// the centralised capture.
 using StubHost = ::gn::sdk::test::LinkStub;
 inline host_api_t make_stub_api(StubHost& h) noexcept {
     return ::gn::sdk::test::make_link_host_api(h);
