@@ -37,7 +37,7 @@ using gn::link::ipc::IpcLink;
 /// Migrated 2026-05-12 from the local 70-LOC StubHost copy to the
 /// shared `gn::sdk::test::LinkStub`. The `main_tid` /
 /// `on_main_disconnects` thread-pin tracking now lives in the SDK
-/// helper — IPC's `link.md` §9 regression assertions work unchanged.
+/// helper — IPC's `link.en.md` §9 regression assertions work unchanged.
 using StubHost = ::gn::sdk::test::LinkStub;
 inline host_api_t make_stub_api(StubHost& h) noexcept {
     return ::gn::sdk::test::make_link_host_api(h);
@@ -118,7 +118,7 @@ TEST(IpcLink, LoopbackHandshakeAndPayloadRoundTrip) {
     wait_for([&] { return h.connects.load() == 2; }, 2s,
               "two notify_connect calls");
 
-    /// Both sides report Loopback per `link.md` §3.
+    /// Both sides report Loopback per `link.en.md` §3.
     {
         std::lock_guard lk(h.mu);
         ASSERT_EQ(h.trusts.size(), 2u);
@@ -177,7 +177,7 @@ TEST(IpcLink, LoopbackHandshakeAndPayloadRoundTrip) {
 }
 
 TEST(IpcLink, ShutdownFiresSynchronousNotifyDisconnect) {
-    /// `link.md` §9 — shutdown releases every kernel-observable
+    /// `link.en.md` §9 — shutdown releases every kernel-observable
     /// session before the io_context tear-down. Pre-fix, IPC closed
     /// the per-session sockets and let `ioc_.stop()` drop the read-
     /// completion path that fires `notify_disconnect`; the kernel-

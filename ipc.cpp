@@ -748,7 +748,7 @@ void IpcLink::shutdown() {
     /// worker that emitted disconnect on its own thread before
     /// shutdown ran would leave zero caller-thread emits and break
     /// the `notify_connect → notify_disconnect on shutdown caller
-    /// thread` invariant from `link.md` §9 step 3.
+    /// thread` invariant from `link.en.md` §9 step 3.
     ///
     /// The kernel resolves the resulting double-emit through
     /// `GN_ERR_NOT_FOUND` (see `core/kernel/host_api_builder.cpp`

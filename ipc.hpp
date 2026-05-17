@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /// @file   plugins/links/ipc/ipc.hpp
-/// @brief  Asio AF_UNIX transport plugin per `link.md` §3
+/// @brief  Asio AF_UNIX transport plugin per `link.en.md` §3
 ///         (AF_UNIX → `Loopback`).
 ///
 /// Single-writer / strand-per-session shape: each connection owns a
@@ -131,7 +131,7 @@ private:
     std::atomic<std::uint64_t> frames_in_{0};
     std::atomic<std::uint64_t> frames_out_{0};
 
-    /// Per-connection write-queue thresholds per `backpressure.md`
+    /// Per-connection write-queue thresholds per `backpressure.en.md`
     /// §1. Zero on any field disables that gate.
     std::uint64_t pending_queue_bytes_low_  = 0;
     std::uint64_t pending_queue_bytes_high_ = 0;
