@@ -34,6 +34,7 @@
 
 #include <sdk/extensions/link.h>
 #include <sdk/host_api.h>
+#include <sdk/topology.h>
 #include <sdk/trust.h>
 #include <sdk/types.h>
 
@@ -66,6 +67,7 @@ public:
     [[nodiscard]] gn_result_t disconnect(gn_conn_id_t conn);
 
     void set_host_api(const host_api_t* api) noexcept;
+    void on_topology_sealed(const gn_topology_t* /*topo*/) noexcept {}
     void shutdown();
 
     [[nodiscard]] std::size_t session_count() const noexcept;
